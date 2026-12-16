@@ -19,6 +19,7 @@ const translations = {
     'app.exportSTL': 'Export STL',
     'app.hidePanel': 'Hide panel',
     'app.showPanel': 'Show panel',
+    'app.resizePanel': 'Drag to resize (double-click to reset)',
     // Help
     'help.title': 'Keyboard Shortcuts',
     'help.showHide': 'Show / hide this help',
@@ -188,6 +189,7 @@ const translations = {
     'app.exportSTL': 'STL\u51FA\u529B',
     'app.hidePanel': '\u30D1\u30CD\u30EB\u3092\u96A0\u3059',
     'app.showPanel': '\u30D1\u30CD\u30EB\u3092\u8868\u793A',
+    'app.resizePanel': '\u30C9\u30E9\u30C3\u30B0\u3067\u5E45\u3092\u5909\u66F4\uFF08\u30C0\u30D6\u30EB\u30AF\u30EA\u30C3\u30AF\u3067\u5143\u306B\u623B\u3059\uFF09',
     // Help
     'help.title': '\u30AD\u30FC\u30DC\u30FC\u30C9\u30B7\u30E7\u30FC\u30C8\u30AB\u30C3\u30C8',
     'help.showHide': '\u3053\u306E\u30D8\u30EB\u30D7\u3092\u8868\u793A/\u975E\u8868\u793A',

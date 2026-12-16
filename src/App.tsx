@@ -1,4 +1,5 @@
 import { useState, useCallback, useRef, useEffect, useMemo } from 'react';
+import type { PointerEvent as ReactPointerEvent } from 'react';
 import { flushSync } from 'react-dom';
 import type { ContractedShell, MoldenData, IsosurfaceMesh, Grid3D, RenderSettings, MOWorkerResponse, DensityWorkerResponse, XYZAnnotation } from './types';
 import { parseMolden } from './core/moldenParser';
@@ -27,6 +28,11 @@ import { getTheme, type ThemeMode } from './theme';
 import { exportSTL } from './utils/exportSTL';
 import { PeriodicTable } from './components/PeriodicTable';
 import { createT, type Locale } from './i18n';
+
+const SIDEBAR_DEFAULT_WIDTH = 280;
+const SIDEBAR_MIN_WIDTH = 220;
+/** Upper bound for the side panel as a fraction of the window width */
+const SIDEBAR_MAX_FRACTION = 0.6;
 
 export default function App() {
   const [themeMode, setThemeMode] = useState<ThemeMode>('light');
@@ -101,6 +107,44 @@ export default function App() {
   });
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarWidth, setSidebarWidth] = useState(() => {
+    const saved = Number(localStorage.getItem('morbvis-sidebar-width'));
+    return Number.isFinite(saved) && saved >= SIDEBAR_MIN_WIDTH ? saved : SIDEBAR_DEFAULT_WIDTH;
+  });
+  const [sidebarResizing, setSidebarResizing] = useState(false);
+  useEffect(() => { localStorage.setItem('morbvis-sidebar-width', String(sidebarWidth)); }, [sidebarWidth]);
+  // Keep the panel from swallowing the viewer when the window shrinks
+  const effectiveSidebarWidth = Math.min(sidebarWidth, Math.max(SIDEBAR_MIN_WIDTH, window.innerWidth * SIDEBAR_MAX_FRACTION));
+  const [, forceRerender] = useState(0);
+  useEffect(() => {
+    const onResize = () => forceRerender(n => n + 1);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  const handleSidebarResizeStart = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const handle = e.currentTarget;
+    handle.setPointerCapture(e.pointerId);
+    const startX = e.clientX;
+    const startWidth = effectiveSidebarWidth;
+    setSidebarResizing(true);
+    const prevUserSelect = document.body.style.userSelect;
+    document.body.style.userSelect = 'none';
+    const onMove = (ev: PointerEvent) => {
+      const max = Math.max(SIDEBAR_MIN_WIDTH, window.innerWidth * SIDEBAR_MAX_FRACTION);
+      setSidebarWidth(Math.round(Math.min(max, Math.max(SIDEBAR_MIN_WIDTH, startWidth + ev.clientX - startX))));
+    };
+    const onUp = () => {
+      handle.removeEventListener('pointermove', onMove);
+      handle.removeEventListener('pointerup', onUp);
+      handle.removeEventListener('pointercancel', onUp);
+      document.body.style.userSelect = prevUserSelect;
+      setSidebarResizing(false);
+    };
+    handle.addEventListener('pointermove', onMove);
+    handle.addEventListener('pointerup', onUp);
+    handle.addEventListener('pointercancel', onUp);
+  }, [effectiveSidebarWidth]);
   const [showHelp, setShowHelp] = useState(false);
   const [showAtomColors, setShowAtomColors] = useState(false);
   const [showCitation, setShowCitation] = useState(false);
@@ -1363,8 +1407,8 @@ export default function App() {
     }}>
       {/* Side panel */}
       <div style={{
-        width: sidebarOpen ? 280 : 0,
-        minWidth: sidebarOpen ? 280 : 0,
+        width: sidebarOpen ? effectiveSidebarWidth : 0,
+        minWidth: sidebarOpen ? effectiveSidebarWidth : 0,
         padding: sidebarOpen ? 16 : 0,
         background: theme.sidebarBg,
         display: 'flex',
@@ -1373,7 +1417,7 @@ export default function App() {
         overflowY: 'auto',
         overflowX: 'hidden',
         borderRight: sidebarOpen ? `1px solid ${theme.sidebarBorder}` : 'none',
-        transition: 'width 0.25s ease, min-width 0.25s ease, padding 0.25s ease',
+        transition: sidebarResizing ? 'none' : 'width 0.25s ease, min-width 0.25s ease, padding 0.25s ease',
       }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <div style={{ fontSize: 18, fontWeight: 'bold', color: theme.accent, display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -1686,6 +1730,30 @@ export default function App() {
           </div>
         </div>
       </div>
+
+      {/* Side panel resize handle */}
+      {sidebarOpen && (
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          title={t('app.resizePanel')}
+          onPointerDown={handleSidebarResizeStart}
+          onDoubleClick={() => setSidebarWidth(SIDEBAR_DEFAULT_WIDTH)}
+          style={{
+            width: 6,
+            marginLeft: -3,
+            marginRight: -3,
+            flexShrink: 0,
+            cursor: 'col-resize',
+            zIndex: 20,
+            touchAction: 'none',
+            background: sidebarResizing ? theme.accent : 'transparent',
+            opacity: sidebarResizing ? 0.5 : 1,
+          }}
+          onMouseEnter={(e) => { if (!sidebarResizing) { e.currentTarget.style.background = theme.accent; e.currentTarget.style.opacity = '0.3'; } }}
+          onMouseLeave={(e) => { if (!sidebarResizing) { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.opacity = '1'; } }}
+        />
+      )}
 
       {/* 3D Viewer */}
       <div style={{ flex: 1, minWidth: 0, position: 'relative', overflow: 'hidden' }}>
