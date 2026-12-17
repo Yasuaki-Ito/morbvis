@@ -21,9 +21,11 @@ interface Directives {
   vmin?: number;
   vmax?: number;
   focus?: string;
-  focusMode: 'dim' | 'hidden';
+  focusMode: 'dim' | 'hidden' | 'outline';
   focusZoom: boolean;
-  dimColor: string;
+  /** Color for non-focus atoms; undefined = mode default, 'none' = keep their own color. */
+  dimColor?: string;
+  dimOpacity?: number;
   colorbar: boolean;
   colorbarLabel?: string;
   novalueColor?: string;
@@ -31,8 +33,13 @@ interface Directives {
 
 const DIRECTIVE_KEYS = new Set([
   'cmap', 'colormap', 'vmin', 'vmax', 'range', 'focus', 'focus_mode', 'focus_zoom',
-  'dim_color', 'colorbar', 'cblabel', 'novalue',
+  'dim_color', 'dim_opacity', 'colorbar', 'cblabel', 'novalue',
 ]);
+
+const DEFAULT_DIM_COLOR = '#BFBFBF';
+const DEFAULT_OUTLINE_COLOR = '#808080';
+const DEFAULT_DIM_OPACITY = 0.3;
+const DEFAULT_OUTLINE_OPACITY = 0.6;
 
 /**
  * Parse the comment line for display directives. Returns null when the line
@@ -46,7 +53,6 @@ function parseDirectives(comment: string): Directives | null {
   const d: Directives = {
     focusMode: 'dim',
     focusZoom: false,
-    dimColor: '#BFBFBF',
     colorbar: false,
   };
   const truthy = (v: string) => !/^(0|false|no|off)$/i.test(v);
@@ -69,9 +75,16 @@ function parseDirectives(comment: string): Directives | null {
         break;
       }
       case 'focus': d.focus = raw; break;
-      case 'focus_mode': d.focusMode = /^hid|^hide/i.test(raw) ? 'hidden' : 'dim'; break;
+      case 'focus_mode':
+        d.focusMode = /^hid/i.test(raw) ? 'hidden' : /^(outline|line|ghost)/i.test(raw) ? 'outline' : 'dim';
+        break;
       case 'focus_zoom': d.focusZoom = truthy(raw); break;
-      case 'dim_color': d.dimColor = raw; break;
+      case 'dim_color': d.dimColor = /^(none|keep|original)$/i.test(raw) ? 'none' : raw; break;
+      case 'dim_opacity': {
+        const v = parseFloat(raw);
+        if (Number.isFinite(v)) d.dimOpacity = Math.min(1, Math.max(0, v));
+        break;
+      }
       case 'colorbar': d.colorbar = truthy(raw); break;
       case 'cblabel': d.colorbarLabel = raw; break;
       case 'novalue': d.novalueColor = raw; break;
@@ -116,12 +129,15 @@ function parseExtxyzLattice(comment: string): PBCInfo | null {
 
 /**
  * Expand a focus spec into a matcher. Accepts 1-based indices, inclusive ranges
- * and element symbols, e.g. `focus=1,4-7,Fe`.
+ * and element symbols, e.g. `focus=1,4-7,Fe`. The keyword `colored` matches
+ * every atom that carries a 5th column (a value or a #RRGGBB color).
  */
-function makeFocusMatcher(spec: string): (index1: number, symbol: string) => boolean {
+function makeFocusMatcher(spec: string): (index1: number, symbol: string, hasColumn: boolean) => boolean {
   const indices = new Set<number>();
   const symbols = new Set<string>();
+  let colored = false;
   for (const part of spec.split(/[,\s]+/).filter(Boolean)) {
+    if (/^colou?red$/i.test(part)) { colored = true; continue; }
     const range = part.match(/^(\d+)-(\d+)$/);
     if (range) {
       const lo = parseInt(range[1], 10);
@@ -133,7 +149,8 @@ function makeFocusMatcher(spec: string): (index1: number, symbol: string) => boo
       symbols.add(part.toLowerCase());
     }
   }
-  return (index1, symbol) => indices.has(index1) || symbols.has(symbol.toLowerCase());
+  return (index1, symbol, hasColumn) =>
+    (colored && hasColumn) || indices.has(index1) || symbols.has(symbol.toLowerCase());
 }
 
 /**
@@ -217,6 +234,10 @@ function applyDirectives(atoms: Atom[], d: Directives): XYZAnnotation {
     .map(a => a.scalarValue)
     .filter((v): v is number => v !== undefined);
   const hasValues = values.length > 0;
+  // Atoms with a 5th column, before `novalue` paints the rest (for focus=colored)
+  const withColumn = new Set(
+    atoms.filter(a => a.scalarValue !== undefined || a.colorOverride !== undefined).map(a => a.index),
+  );
 
   // Auto-range from the data unless the file pins vmin/vmax
   const vmin = d.vmin !== undefined && Number.isFinite(d.vmin)
@@ -243,10 +264,16 @@ function applyDirectives(atoms: Atom[], d: Directives): XYZAnnotation {
 
   if (d.focus) {
     const matches = makeFocusMatcher(d.focus);
+    const outline = d.focusMode === 'outline';
+    const color = d.dimColor ?? (outline ? DEFAULT_OUTLINE_COLOR : DEFAULT_DIM_COLOR);
+    const opacity = d.dimOpacity ?? (outline ? DEFAULT_OUTLINE_OPACITY : DEFAULT_DIM_OPACITY);
     for (const a of atoms) {
-      if (!matches(a.index, a.symbol)) {
+      if (!matches(a.index, a.symbol, withColumn.has(a.index))) {
         a.emphasis = d.focusMode;
-        if (d.focusMode === 'dim') a.colorOverride = d.dimColor;
+        if (d.focusMode === 'hidden') continue;
+        a.emphasisOpacity = opacity;
+        // dim_color=none keeps the atom's own color (5th column / element color)
+        if (color !== 'none') a.colorOverride = color;
       }
     }
   }

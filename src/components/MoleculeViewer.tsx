@@ -373,6 +373,49 @@ function SurfaceMaterial({ color, opacity, preset, wireframe, vertexColors = fal
   }
 }
 
+/*
+ * Silhouette-only shading for focus_mode=outline: alpha rises toward the rim
+ * (where the surface turns edge-on to the viewer), so a sphere reads as a
+ * circle and a bond cylinder as a pair of lines, with a faint fill inside.
+ */
+const RIM_VERT = /* glsl */ `
+varying vec3 vNormal;
+varying vec3 vViewDir;
+void main() {
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  vNormal = normalize(normalMatrix * normal);
+  vViewDir = normalize(-mv.xyz);
+  gl_Position = projectionMatrix * mv;
+}`;
+const RIM_FRAG = /* glsl */ `
+uniform vec3 uColor;
+uniform float uOpacity;
+varying vec3 vNormal;
+varying vec3 vViewDir;
+void main() {
+  float ndv = abs(dot(normalize(vNormal), normalize(vViewDir)));
+  float rim = 1.0 - smoothstep(0.18, 0.42, ndv);
+  gl_FragColor = vec4(uColor, max(rim, 0.06) * uOpacity);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`;
+
+function RimMaterial({ color, opacity }: { color: string; opacity: number }) {
+  const uniforms = useMemo(() => ({
+    uColor: { value: new THREE.Color(color) },
+    uOpacity: { value: opacity },
+  }), [color, opacity]);
+  return (
+    <shaderMaterial
+      vertexShader={RIM_VERT}
+      fragmentShader={RIM_FRAG}
+      uniforms={uniforms}
+      transparent
+      depthWrite={false}
+    />
+  );
+}
+
 function AtomSphere({ atom, scale, showLabel, onClick, atomColors }: {
   atom: Atom; scale: number; showLabel?: boolean;
   onClick?: (atom: Atom) => void;
@@ -385,6 +428,7 @@ function AtomSphere({ atom, scale, showLabel, onClick, atomColors }: {
   const radius = (DISPLAY_RADII[atom.atomicNumber] || 0.35) * scale;
   const pos: [number, number, number] = [atom.position.x, atom.position.y, atom.position.z];
   const dimmed = atom.emphasis === 'dim';
+  const outlined = atom.emphasis === 'outline';
 
   return (
     <group position={pos}>
@@ -392,15 +436,19 @@ function AtomSphere({ atom, scale, showLabel, onClick, atomColors }: {
         renderOrder={-1}
         onClick={onClick ? (e) => { e.stopPropagation(); onClick(atom); } : undefined}
       >
-        <sphereGeometry args={[radius, 24, 24]} />
-        <meshStandardMaterial
-          color={color}
-          transparent={dimmed}
-          opacity={dimmed ? 0.3 : 1}
-          depthWrite={!dimmed}
-        />
+        <sphereGeometry args={[radius, outlined ? 32 : 24, outlined ? 32 : 24]} />
+        {outlined ? (
+          <RimMaterial color={color} opacity={atom.emphasisOpacity ?? 0.6} />
+        ) : (
+          <meshStandardMaterial
+            color={color}
+            transparent={dimmed}
+            opacity={dimmed ? atom.emphasisOpacity ?? 0.3 : 1}
+            depthWrite={!dimmed}
+          />
+        )}
       </mesh>
-      {showLabel && !dimmed && (
+      {showLabel && !atom.emphasis && (
         <Html distanceFactor={8} zIndexRange={[1, 0]} style={{ pointerEvents: 'none' }}>
           <span style={{
             fontSize: 11, fontWeight: 600, color: '#fff',
@@ -415,7 +463,11 @@ function AtomSphere({ atom, scale, showLabel, onClick, atomColors }: {
   );
 }
 
-function Bond({ start, end, scale, dimmed }: { start: Atom; end: Atom; scale: number; dimmed?: boolean }) {
+function Bond({ start, end, scale }: { start: Atom; end: Atom; scale: number }) {
+  // A bond touching a de-emphasised atom takes that atom's treatment
+  const faded = start.emphasis ? start : end.emphasis ? end : null;
+  const dimmed = faded?.emphasis === 'dim';
+  const outlined = faded?.emphasis === 'outline';
   const { midPoint, quaternion, length } = useMemo(() => {
     const dir = new THREE.Vector3(
       end.position.x - start.position.x,
@@ -437,13 +489,17 @@ function Bond({ start, end, scale, dimmed }: { start: Atom; end: Atom; scale: nu
 
   return (
     <mesh position={midPoint} quaternion={quaternion} renderOrder={-1}>
-      <cylinderGeometry args={[0.08 * scale, 0.08 * scale, length, 8]} />
-      <meshStandardMaterial
-        color="#AAAAAA"
-        transparent={dimmed}
-        opacity={dimmed ? 0.25 : 1}
-        depthWrite={!dimmed}
-      />
+      <cylinderGeometry args={[0.08 * scale, 0.08 * scale, length, outlined ? 12 : 8, 1, outlined]} />
+      {outlined ? (
+        <RimMaterial color={faded?.colorOverride ?? '#AAAAAA'} opacity={faded?.emphasisOpacity ?? 0.6} />
+      ) : (
+        <meshStandardMaterial
+          color="#AAAAAA"
+          transparent={dimmed}
+          opacity={dimmed ? (faded?.emphasisOpacity ?? 0.3) * 0.85 : 1}
+          depthWrite={!dimmed}
+        />
+      )}
     </mesh>
   );
 }
@@ -475,8 +531,7 @@ function Bonds({ atoms, scale, cutoff = 1.3 }: { atoms: Atom[]; scale: number; c
   return (
     <>
       {bonds.map(([a, b], i) => (
-        <Bond key={i} start={a} end={b} scale={scale}
-          dimmed={a.emphasis === 'dim' || b.emphasis === 'dim'} />
+        <Bond key={i} start={a} end={b} scale={scale} />
       ))}
     </>
   );

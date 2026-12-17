@@ -17,8 +17,10 @@ export interface Atom {
   scalarValue?: number;
   /** Explicit color (from a colormap or a literal hex column); overrides CPK. */
   colorOverride?: string;
-  /** Rendering emphasis when a focus set is active. */
-  emphasis?: 'dim' | 'hidden';
+  /** Rendering emphasis when a focus set is active (non-focus atoms only). */
+  emphasis?: 'dim' | 'hidden' | 'outline';
+  /** Opacity for a 'dim' / 'outline' atom (default 0.3 / 0.6). */
+  emphasisOpacity?: number;
 }
 
 /** Display directives carried by an annotated XYZ comment line. */
