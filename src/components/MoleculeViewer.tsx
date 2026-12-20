@@ -284,11 +284,15 @@ function SurfaceMaterial({ color, opacity, preset, wireframe, vertexColors = fal
   const isTransparent = opacity < 1;
   const side = THREE.DoubleSide;
   const baseColor = vertexColors ? '#ffffff' : color;
+  // three.js bakes opacity mode / vertex colors into the compiled shader; remount the
+  // material when they change, or e.g. opacity 1 -> 0.5 would stay opaque
+  const matKey = `${isTransparent ? 't' : 'o'}${vertexColors ? 'v' : ''}`;
 
   switch (preset) {
     case 'matte':
       return (
         <meshPhongMaterial
+          key={matKey}
           color={baseColor}
           vertexColors={vertexColors}
           transparent={isTransparent}
@@ -303,6 +307,7 @@ function SurfaceMaterial({ color, opacity, preset, wireframe, vertexColors = fal
     case 'glossy':
       return (
         <meshPhongMaterial
+          key={matKey}
           color={baseColor}
           vertexColors={vertexColors}
           transparent={isTransparent}
@@ -317,6 +322,7 @@ function SurfaceMaterial({ color, opacity, preset, wireframe, vertexColors = fal
     case 'glass':
       return (
         <meshPhysicalMaterial
+          key={matKey}
           color={baseColor}
           vertexColors={vertexColors}
           transparent
@@ -333,6 +339,7 @@ function SurfaceMaterial({ color, opacity, preset, wireframe, vertexColors = fal
     case 'toon':
       return (
         <meshToonMaterial
+          key={matKey}
           color={baseColor}
           vertexColors={vertexColors}
           transparent={isTransparent}
@@ -345,6 +352,7 @@ function SurfaceMaterial({ color, opacity, preset, wireframe, vertexColors = fal
     case 'minimal-white':
       return (
         <meshPhysicalMaterial
+          key={matKey}
           color={baseColor}
           vertexColors={vertexColors}
           transparent={isTransparent}
@@ -361,6 +369,7 @@ function SurfaceMaterial({ color, opacity, preset, wireframe, vertexColors = fal
     default:
       return (
         <meshStandardMaterial
+          key={matKey}
           color={baseColor}
           vertexColors={vertexColors}
           transparent={isTransparent}
@@ -441,6 +450,9 @@ function AtomSphere({ atom, scale, showLabel, onClick, atomColors }: {
           <RimMaterial color={color} opacity={atom.emphasisOpacity ?? 0.6} />
         ) : (
           <meshStandardMaterial
+            // Remount on dim <-> solid: three.js does not recompile when `transparent`
+            // flips, so a reused (previously opaque) material would stay opaque
+            key={dimmed ? 'dim' : 'solid'}
             color={color}
             transparent={dimmed}
             opacity={dimmed ? atom.emphasisOpacity ?? 0.3 : 1}
@@ -494,6 +506,7 @@ function Bond({ start, end, scale }: { start: Atom; end: Atom; scale: number }) 
         <RimMaterial color={faded?.colorOverride ?? '#AAAAAA'} opacity={faded?.emphasisOpacity ?? 0.6} />
       ) : (
         <meshStandardMaterial
+          key={dimmed ? 'dim' : 'solid'}
           color="#AAAAAA"
           transparent={dimmed}
           opacity={dimmed ? (faded?.emphasisOpacity ?? 0.3) * 0.85 : 1}
